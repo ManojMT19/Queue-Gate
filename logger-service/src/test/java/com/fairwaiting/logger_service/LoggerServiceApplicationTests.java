@@ -112,4 +112,56 @@ class LoggerServiceApplicationTests
 
 		assertEquals(2, repository.count());
 	}
+
+	@Test
+	void shouldSaveAdmittedEvent()
+	{
+		repository.deleteAll();
+
+		String message = """
+            {
+                "eventId": "ADMITTED:Ravi:1000",
+                "userId": "Ravi",
+                "type": "ADMITTED",
+                "occurredAt": "2026-11-13T12:01:00Z",
+                "joinedAt": 1000
+            }
+            """;
+
+		listener.onMessage(message);
+		assertEquals(1, repository.count());
+		QueueEventRecord saved = repository.findById("ADMITTED:Ravi:1000").orElseThrow();
+		assertEquals("ADMITTED", saved.getType());
+	}
+
+	@Test
+	void shouldThrowInvalidEventExceptionOnMalformedJson() {
+		repository.deleteAll();
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				com.fairwaiting.logger_service.consumer.InvalidEventException.class,
+				() -> listener.onMessage("{broken-json")
+		);
+
+		assertEquals(0, repository.count());
+	}
+
+	@Test
+	void shouldThrowInvalidEventExceptionWhenEventIdMissing() {
+		repository.deleteAll();
+
+		String missingIdMessage = """
+            {
+                "userId": "Asha",
+                "type": "JOINED"
+            }
+            """;
+
+		org.junit.jupiter.api.Assertions.assertThrows(
+				com.fairwaiting.logger_service.consumer.InvalidEventException.class,
+				() -> listener.onMessage(missingIdMessage)
+		);
+
+		assertEquals(0, repository.count());
+	}
 }

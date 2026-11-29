@@ -36,17 +36,17 @@ public class AdmitterService
         }
 
         List<String> createdPasses = new ArrayList<>();
-
-        // First loop: Create passes for everyone
-        for(String user : users)
-        {
-            passService.createPass(user);
-            System.out.println("DEBUG - Admitted user and generated pass for : " + user);
-
-            createdPasses.add(user);
-        }
         try
         {
+            // First loop: Create passes for everyone
+            for(String user : users)
+            {
+                passService.createPass(user);
+                System.out.println("DEBUG - Admitted user and generated pass for : " + user);
+
+                createdPasses.add(user);
+            }
+
             // Second loop: Publish admission events
             for (String user : users)
             {
