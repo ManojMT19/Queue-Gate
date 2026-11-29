@@ -1,6 +1,8 @@
 # QueueGate
 
-> **Status: 🚧 In progress.** The core flow works end to end (join, wait, safe admit, event history in PostgreSQL). Step 8 (idempotent consumer, retries, dead-letter topic) is being built right now. See the [Roadmap](#roadmap) for what is done and what is not.
+[![CI](https://github.com/ManojMT19/Queue-Gate/actions/workflows/ci.yml/badge.svg)](https://github.com/ManojMT19/Queue-Gate/actions/workflows/ci.yml)
+
+> **Status: 🚧 In progress.** The full flow works end to end: join, wait, safe admit, event history in PostgreSQL, retries and dead-letter topics, and CI. Still to do: more tests and a coverage report, a load test, and the final documentation. See the [Roadmap](#roadmap).
 
 QueueGate is a **virtual waiting room**, like the line you see when a ticket-sale website is overloaded. Users join a line, can check their position, and are let in a few at a time using a short-lived pass.
 
@@ -15,9 +17,10 @@ I built it to practise event-driven backend design with **Redis**, **Kafka** and
 3. The user presents the pass to `/api/enter` within 5 minutes to go through.
 4. If the pass expires, the user is not put back in the line. They have to join again, which counts as a new join.
 
-Every join and every admission is also published to **Kafka** as an event. A second application, **logger-service**, reads those events and stores them in **PostgreSQL** as a permanent history.
+Every join and every admission is also published to **Kafka** as an event (`user-joined` and `user-admitted`). A second application, **logger-service**, reads both topics and stores the events in **PostgreSQL** as a permanent history.
 
 ## Architecture
+
 ![QueueGate architecture](docs/architecture.svg)
 
 | Part | Job |
@@ -35,7 +38,8 @@ Because the apps are independent, queue-room keeps working if logger-service is 
 - Kafka (apache/kafka 3.7.0, single node, KRaft mode) with Spring for Apache Kafka
 - PostgreSQL 16 with Spring Data JPA (logger-service only)
 - Docker Compose
-- JUnit 5, Mockito, Testcontainers
+- JUnit 5, Mockito, Testcontainers, embedded Kafka for tests
+- GitHub Actions for CI
 
 ## Reliability decisions
 
@@ -43,9 +47,32 @@ These are the design choices I made on purpose:
 
 - **A repeat join creates no second event.** The line uses "add only if absent", so a user who is already waiting is not added or published again.
 - **Deterministic event IDs.** A join event ID is built from the user and the join time (for example `JOINED:ravi:1794551076235`), so the same join always has the same ID.
-- **Same event twice gives one row.** The event ID is the primary key of the `queue_events` table, so a duplicate delivery cannot create a second row. A test proves this.
+- **Same event twice gives one row.** The event ID is the primary key of the `queue_events` table, and logger-service skips an event it has already saved. A duplicate delivery can neither create a second row nor start a retry loop.
 - **Safe admit order.** When admitting users, queue-room does not remove anyone from the line first. It reads the next users, creates their passes, publishes `user-admitted` and waits for Kafka to acknowledge it, and only then removes the users from the line. If the app crashes before the last step, the users are still in the line and the next run tries again. The worst case is a retry, not a lost user.
 - **Failed publish leaves the user in the line.** If the admitted event cannot be published, the pass created in that run is deleted and the user stays in the line.
+- **Bad messages cannot block the consumer.** Temporary failures are retried, and messages that can never succeed are moved to a dead-letter topic. Details below.
+
+## Retries and dead-letter topics
+
+logger-service reads `user-joined` and `user-admitted`. When saving an event fails:
+
+| Kind of failure | What happens |
+|---|---|
+| **Temporary** (for example the database is briefly unavailable) | Retried 2 more times, 1 second apart (3 attempts in total). If it still fails, the message goes to the dead-letter topic. |
+| **Can never succeed** (for example malformed JSON, raised as `InvalidEventException`) | No retries. The message goes straight to the dead-letter topic. |
+
+The dead-letter topics use Spring Kafka's default naming:
+
+- `user-joined-dlt`
+- `user-admitted-dlt`
+
+After a message is moved there, the consumer carries on with the next message, so one bad message cannot stop the rest.
+
+**Look at dead-lettered messages** (replace the topic name as needed):
+
+```powershell
+docker exec queueroom-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic user-joined-dlt --from-beginning
+```
 
 ## Data
 
@@ -59,21 +86,42 @@ These are the design choices I made on purpose:
 |---|---|
 | `event_id` | Primary key. Same event twice gives one row. |
 | `user_id` | The user the event is about. |
-| `type` | Event type, for example `JOINED`. |
+| `type` | Event type: `JOINED` or `ADMITTED`. |
 | `occurred_at` | When it happened (server time). |
 
 **Event message (JSON, sent through Kafka):** `eventId`, `type`, `userId`, `occurredAt`.
+
+## Tests and CI
+
+**Tests**
+
+- **logger-service, `LoggerServiceApplicationTests`:** checks that a duplicate `eventId` is skipped and that `JOINED` and `ADMITTED` events are saved.
+- **logger-service, `KafkaDltIntegrationTest`:** runs with embedded Kafka and a PostgreSQL Testcontainer, and checks that malformed JSON ends up in `user-joined-dlt`.
+- **queue-room:** unit tests for the queue service and the Kafka producer.
+
+Docker must be running for the tests that use Testcontainers.
+
+```powershell
+cd logger-service
+.\mvnw test
+```
+
+**CI (GitHub Actions)**
+
+The workflow `.github/workflows/ci.yml` runs on every push. It has two jobs, `queue-room-tests` and `logger-service-tests`, which run in parallel on `ubuntu-latest` with JDK 21.
 
 ## Project layout
 
 ```
 QueueGate/
-├── docker-compose.yml     # Redis, Kafka, PostgreSQL
-├── queue-room/            # the waiting room app (port 8080)
-└── logger-service/        # reads Kafka events, saves to PostgreSQL (port 8081)
+├── .github/workflows/ci.yml   # CI: tests for both apps
+├── docker-compose.yml         # Redis, Kafka, PostgreSQL
+├── docs/architecture.svg      # architecture diagram
+├── queue-room/                # the waiting room app (port 8080)
+└── logger-service/            # reads Kafka events, saves to PostgreSQL (port 8081)
 ```
 
-Planned additions: `.github/workflows/ci.yml`, `load-test/`, `docs/`.
+Planned additions: `load-test/`.
 
 ## Getting started
 
@@ -105,13 +153,6 @@ cd logger-service
 docker exec queuegate-postgres psql -U postgres -d waiting_room_db -c "SELECT * FROM queue_events;"
 ```
 
-**Run the tests** (Docker must be running, because some tests use Testcontainers):
-
-```powershell
-cd logger-service
-.\mvnw test
-```
-
 **Troubleshooting (Windows):** if logger-service fails to connect to PostgreSQL with `invalid value for parameter "TimeZone": "Asia/Calcutta"`, set this in the same terminal before starting it:
 
 ```powershell
@@ -125,21 +166,13 @@ $env:JAVA_TOOL_OPTIONS="-Duser.timezone=Asia/Kolkata"
 | Step | What | Status |
 |---|---|---|
 | 1 to 5 | Redis waiting line (join, position, size), controllers with validation, pass system with 5-minute expiry and `/api/enter`, FIFO admitter with a 10-second scheduler, Kafka producer for `user-joined` | ✅ Done |
-| 6 | logger-service: reads `user-joined` from Kafka and saves events to PostgreSQL, with 3 automated tests | ✅ Done |
+| 6 | logger-service: reads Kafka events and saves them to PostgreSQL | ✅ Done |
 | 7 | Safe admit flow: read first, create pass, publish and wait for Kafka's acknowledgement, then remove from the line | ✅ Done |
-| **8** | **Idempotent consumer, retries and a dead-letter topic** | **🚧 In progress** |
-| 13 | GitHub Actions CI | ⏳ Planned |
-| 12 | More tests, coverage report, Docker Compose cleanup | ⏳ Planned |
+| 8 | Idempotent consumer, retries and dead-letter topics, with tests | ✅ Done |
+| 13 | GitHub Actions CI | ✅ Done |
+| **12** | **More tests, coverage report, Docker Compose cleanup** | **⏳ Next** |
 | 14 | Load test with k6 | ⏳ Planned |
 | 15 | README finish and documentation | ⏳ Planned |
-
-**What Step 8 will add** (none of this is built or tested yet, so it is not claimed):
-
-- [ ] Handle duplicate deliveries on purpose ("already saved, skip") so they never cause a retry loop
-- [ ] Retry temporary failures a few times with a short wait
-- [ ] Send messages that can never succeed (for example invalid JSON) to a dead-letter topic, so they do not block the consumer
-- [ ] Automated tests for each of the above
-- [ ] Decide whether logger-service also stores `user-admitted` events
 
 **After my exams:** statistics endpoint with a Redis cache, an admin API key check, and optional resilience features.
 
@@ -149,7 +182,7 @@ $env:JAVA_TOOL_OPTIONS="-Duser.timezone=Asia/Kolkata"
 
 I would rather list these than hide them:
 
-- **Single instance only.** There is no lock on the admit step yet, so running two copies of queue-room could admit the same user twice.
+- **Single instance only.** There is no lock on the admit step, so running two copies of queue-room could admit the same user twice.
 - **A join event can be lost if Kafka is down.** The user is added to Redis first, and publishing to Kafka happens after. If publishing fails, the error is only logged. This is a known dual-write problem and is documented, not solved.
 - **Crash gap.** If queue-room crashes at the wrong moment while admitting, a pass can exist for up to 5 minutes without a matching `user-admitted` event in the history.
 - **Redis has no persistence set up.** If Redis restarts, the line is lost.
