@@ -1,15 +1,14 @@
-
 services:
   redis:
     image: redis:7.2
-    container_name: queueroom-redis
+    container_name: queuegate-redis
     ports:
       - "6379:6379"
     restart: unless-stopped
 
   kafka:
     image: apache/kafka:3.7.0
-    container_name: queueroom-kafka
+    container_name: queuegate-kafka
     ports:
       - "9092:9092"
     environment:
