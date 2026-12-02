@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/ManojMT19/Queue-Gate/actions/workflows/ci.yml/badge.svg)](https://github.com/ManojMT19/Queue-Gate/actions/workflows/ci.yml)
 
-> **Status: 🚧 In progress.** The full flow works end to end: join, wait, safe admit, event history in PostgreSQL, retries and dead-letter topics, and CI. Still to do: more tests and a coverage report, a load test, and the final documentation. See the [Roadmap](#roadmap).
+> **Status: 🚧 In progress.** The full flow works end to end: join, wait, safe admit, event history in PostgreSQL, retries and dead-letter topics, and CI. Still to do: a load test and the final documentation. See the [Roadmap](#roadmap).
 
 QueueGate is a **virtual waiting room**, like the line you see when a ticket-sale website is overloaded. Users join a line, can check their position, and are let in a few at a time using a short-lived pass.
 
@@ -38,7 +38,7 @@ Because the apps are independent, queue-room keeps working if logger-service is 
 - Kafka (apache/kafka 3.7.0, single node, KRaft mode) with Spring for Apache Kafka
 - PostgreSQL 16 with Spring Data JPA (logger-service only)
 - Docker Compose
-- JUnit 5, Mockito, Testcontainers, embedded Kafka for tests
+- JUnit 5, Mockito, Testcontainers, embedded Kafka for tests, JaCoCo for coverage
 - GitHub Actions for CI
 
 ## Reliability decisions
@@ -71,7 +71,7 @@ After a message is moved there, the consumer carries on with the next message, s
 **Look at dead-lettered messages** (replace the topic name as needed):
 
 ```powershell
-docker exec queueroom-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic user-joined-dlt --from-beginning
+docker exec queuegate-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic user-joined-dlt --from-beginning
 ```
 
 ## Data
@@ -97,7 +97,9 @@ docker exec queueroom-kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap
 
 - **logger-service, `LoggerServiceApplicationTests`:** checks that a duplicate `eventId` is skipped and that `JOINED` and `ADMITTED` events are saved.
 - **logger-service, `KafkaDltIntegrationTest`:** runs with embedded Kafka and a PostgreSQL Testcontainer, and checks that malformed JSON ends up in `user-joined-dlt`.
-- **queue-room:** unit tests for the queue service and the Kafka producer.
+- **queue-room:** unit tests for the queue service and the Kafka producer, plus `FifoStrategyTest` (queue ordering and admission strategy) and `PassServiceTest` (pass creation, expiry and validation).
+
+**Coverage (JaCoCo, queue-room only, instruction coverage, measured locally):** 71% overall, 100% in the `strategy` package and 88% in the `service` package. Controllers, configuration and DTO classes are deliberately not covered by unit tests.
 
 Docker must be running for the tests that use Testcontainers.
 
@@ -126,6 +128,8 @@ Planned additions: `load-test/`.
 ## Getting started
 
 **You need:** JDK 21, Docker Desktop, Git. The commands below are for Windows PowerShell. On Mac or Linux use `./mvnw` instead of `.\mvnw`.
+
+Docker Compose starts only the infrastructure (`queuegate-redis`, `queuegate-kafka` and `queuegate-postgres`). The two apps are started with Maven.
 
 ```powershell
 git clone https://github.com/ManojMT19/Queue-Gate.git
@@ -170,8 +174,8 @@ $env:JAVA_TOOL_OPTIONS="-Duser.timezone=Asia/Kolkata"
 | 7 | Safe admit flow: read first, create pass, publish and wait for Kafka's acknowledgement, then remove from the line | ✅ Done |
 | 8 | Idempotent consumer, retries and dead-letter topics, with tests | ✅ Done |
 | 13 | GitHub Actions CI | ✅ Done |
-| **12** | **More tests, coverage report, Docker Compose cleanup** | **⏳ Next** |
-| 14 | Load test with k6 | ⏳ Planned |
+| 12 | More tests, coverage report, Docker Compose cleanup | ✅ Done |
+| **14** | **Load test with k6** | **⏳ Next** |
 | 15 | README finish and documentation | ⏳ Planned |
 
 **After my exams:** statistics endpoint with a Redis cache, an admin API key check, and optional resilience features.
