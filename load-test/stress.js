@@ -29,7 +29,10 @@ export default function () {
     'join status is 201': (r) => r.status === 201,
   });
 
-  const posRes = http.get(`http://localhost:8080/api/queue/position/${userId}`);
+  // ONLY CHANGE: group all dynamic userIds under one metric tag
+  const posRes = http.get(`http://localhost:8080/api/queue/position/${userId}`, {
+    tags: { name: 'GET /api/queue/position/{userId}' },
+  });
   check(posRes, {
     'position status is 200': (r) => r.status === 200,
   });

@@ -1,6 +1,8 @@
 package com.fairwaiting.QueueRoom.controller;
 
+import com.fairwaiting.QueueRoom.dto.EnterRequest;
 import com.fairwaiting.QueueRoom.service.PassService;
+import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -16,17 +18,16 @@ public class EnterController
         this.passService = passService;
     }
 
-    @GetMapping("/{userId}")
-    public ResponseEntity<String> enter(@PathVariable String userId , @RequestParam String pass)
+    @PostMapping
+    public ResponseEntity<String> enter(@Valid @RequestBody EnterRequest request)
     {
-        boolean isValid = passService.validatePass(userId, pass);
+        boolean isValid = passService.validatePass(request.getUserId(), request.getPass());
 
-        if(isValid)
+        if (isValid)
         {
-            return ResponseEntity.ok("Welcome !!! You successfully entered the event. ");
+            return ResponseEntity.ok("Welcome! You successfully entered the event.");
         }
+
         return ResponseEntity.status(HttpStatus.UNAUTHORIZED).body("Invalid or expired pass");
     }
-
-
 }

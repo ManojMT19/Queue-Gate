@@ -42,7 +42,6 @@ public class AdmitterService
             for(String user : users)
             {
                 passService.createPass(user);
-                System.out.println("DEBUG - Admitted user and generated pass for : " + user);
 
                 createdPasses.add(user);
             }

@@ -1,0 +1,38 @@
+﻿QueueGate k6 stress test, raw output
+Date: 2026-12-09
+Script: load-test/stress.js
+Machine: one laptop with 8 GB RAM; k6, queue-room, logger-service, Redis, Kafka and PostgreSQL all running on it
+Profile: 90-second ramp, 50 -> 100 -> 200 -> 0 virtual users; each iteration = POST /api/queue/join, then GET /api/queue/position/{userId}
+
+  █ THRESHOLDS 
+
+    http_req_duration
+    ✓ 'p(95)<200' p(95)=33.16ms
+
+    http_req_failed
+    ✓ 'rate<0.01' rate=0.00%
+
+  █ TOTAL RESULTS 
+
+    checks_total.......: 36388   402.639093/s
+    checks_succeeded...: 100.00% 36388 out of 36388
+    checks_failed......: 0.00%   0 out of 36388
+
+    ✓ join status is 201
+    ✓ position status is 200
+
+    HTTP
+    http_req_duration..............: avg=18.23ms  min=0s       med=14.54ms  max=445.57ms p(90)=28.15ms  p(95)=33.16ms 
+    http_req_failed................: 0.00%  0 out of 36388
+    http_reqs......................: 36388  402.639093/s
+
+    EXECUTION
+    iteration_duration.............: avg=538.47ms min=506.54ms med=530.84ms max=1.02s    p(90)=549.89ms p(95)=563.03ms
+    iterations.....................: 18194  201.319546/s
+    vus............................: 6      min=5          max=200
+    vus_max........................: 200    min=200        max=200
+
+Data check after the run:
+SELECT type, COUNT(*) FROM queue_events WHERE user_id LIKE 'load-stress-%' GROUP BY type;
+  JOINED   18194
+  ADMITTED 510   (counted some time after the run; the scheduler keeps admitting 5 users every 10 seconds)

@@ -2,6 +2,7 @@ package com.fairwaiting.QueueRoom.controller;
 
 import com.fairwaiting.QueueRoom.dto.JoinRequest;
 import com.fairwaiting.QueueRoom.dto.PositionResponse;
+import com.fairwaiting.QueueRoom.service.PassService;
 import com.fairwaiting.QueueRoom.service.QueueService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
@@ -13,10 +14,12 @@ import org.springframework.web.bind.annotation.*;
 public class QueueController
 {
     private final QueueService queueService;
+    private final PassService passService;
 
-    public QueueController(QueueService queueService)
+    public QueueController(QueueService queueService, PassService passService)
     {
         this.queueService = queueService;
+        this.passService = passService;
     }
 
     @PostMapping("/join")
@@ -38,13 +41,22 @@ public class QueueController
     {
         Long rank = queueService.getUserPosition(userId);
 
-        if(rank == null)
+        if(rank != null)
         {
-            return ResponseEntity.notFound().build();
+            Long total = queueService.getQueueSize();
+            Long displayPosition = rank + 1;
+
+            return ResponseEntity.ok(PositionResponse.waiting(displayPosition , total));
         }
-        Long total = queueService.getQueueSize();
-        Long displayPosition = rank + 1;
-        return ResponseEntity.ok(new PositionResponse(displayPosition , total));
+
+        String pass = passService.getPass(userId);
+
+        if(pass != null)
+        {
+            return ResponseEntity.ok(PositionResponse.admitted(pass));
+        }
+
+        return ResponseEntity.notFound().build();
     }
 
 
